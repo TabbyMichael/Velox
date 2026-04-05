@@ -1,0 +1,157 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velox-api
+  namespace: velox
+  labels:
+    app: velox-api
+    tier: backend
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: velox-api
+  template:
+    metadata:
+      labels:
+        app: velox-api
+        tier: backend
+    spec:
+      containers:
+      - name: api
+        image: velox/velox-api:latest
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: DB_PRIMARY_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: primary-url
+        - name: DB_REPLICA_1_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: replica1-url
+        - name: DB_REPLICA_2_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: replica2-url
+        - name: DB_ANALYTICS_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: analytics-url
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: url
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: secret-key
+        - name: ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: encryption-key
+        - name: MULTI_TENANT_MODE
+          value: "hybrid"
+        - name: READ_REPLICA_ENABLED
+          value: "true"
+        - name: FAILOVER_ENABLED
+          value: "true"
+        - name: POOL_SIZE_PRIMARY
+          value: "20"
+        - name: POOL_SIZE_REPLICA
+          value: "30"
+        - name: HEALTH_CHECK_INTERVAL
+          value: "30"
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - velox-api
+              topologyKey: kubernetes.io/hostname
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: velox-api
+  namespace: velox
+  labels:
+    app: velox-api
+spec:
+  selector:
+    app: velox-api
+  ports:
+  - port: 80
+    targetPort: 8000
+    name: http
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: velox-api
+  namespace: velox
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+spec:
+  tls:
+  - hosts:
+    - api.velox.store
+    secretName: velox-api-tls
+  rules:
+  - host: api.velox.store
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: velox-api
+            port:
+              number: 80

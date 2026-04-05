@@ -10,6 +10,15 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str
     
+    # Feature Database URLs (multi-database architecture)
+    AUTH_DATABASE_URL: Optional[str] = None
+    CHECKOUT_DATABASE_URL: Optional[str] = None
+    INTEGRATION_DATABASE_URL: Optional[str] = None
+    INVENTORY_DATABASE_URL: Optional[str] = None
+    ORDERS_DATABASE_URL: Optional[str] = None
+    PERFORMANCE_DATABASE_URL: Optional[str] = None
+    PRODUCTS_DATABASE_URL: Optional[str] = None
+    
     # Security
     SECRET_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
