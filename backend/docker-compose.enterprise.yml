@@ -1,0 +1,286 @@
+version: '3.8'
+
+# Enterprise Multi-Database Docker Compose
+# ==========================================
+# Complete development environment with:
+# - Primary PostgreSQL (read/write)
+# - 2 Read Replicas
+# - Analytics Database
+# - Redis (caching & task queue)
+# - Application servers
+
+services:
+  # Primary Database - All writes go here
+  postgres-primary:
+    image: postgres:15-alpine
+    container_name: velox-primary
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure_password
+      POSTGRES_DB: smokeshop
+    volumes:
+      - primary_data:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    command: >
+      postgres
+      -c wal_level=replica
+      -c hot_standby=on
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+      -c shared_preload_libraries='pg_stat_statements'
+    networks:
+      - velox-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d smokeshop"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Read Replica 1
+  postgres-replica-1:
+    image: postgres:15-alpine
+    container_name: velox-replica-1
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure_password
+      POSTGRES_DB: smokeshop
+      PGUSER: velox
+      PGPASSWORD: velox_secure_password
+    volumes:
+      - replica1_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    command: >
+      postgres
+      -c hot_standby=on
+      -c shared_preload_libraries='pg_stat_statements'
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      - velox-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d smokeshop"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Read Replica 2
+  postgres-replica-2:
+    image: postgres:15-alpine
+    container_name: velox-replica-2
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure_password
+      POSTGRES_DB: smokeshop
+      PGUSER: velox
+      PGPASSWORD: velox_secure_password
+    volumes:
+      - replica2_data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"
+    command: >
+      postgres
+      -c hot_standby=on
+      -c shared_preload_libraries='pg_stat_statements'
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      - velox-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d smokeshop"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Analytics Database
+  postgres-analytics:
+    image: postgres:15-alpine
+    container_name: velox-analytics
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure_password
+      POSTGRES_DB: smokeshop_analytics
+    volumes:
+      - analytics_data:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    networks:
+      - velox-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d smokeshop_analytics"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Caching & Task Queue
+  redis:
+    image: redis:7-alpine
+    container_name: velox-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - velox-network
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Redis Insight (GUI)
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: velox-redis-insight
+    ports:
+      - "8001:8001"
+    networks:
+      - velox-network
+
+  # Application Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: velox-api
+    environment:
+      # Database URLs
+      DB_PRIMARY_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      DB_REPLICA_1_URL: postgresql://velox:velox_secure_password@postgres-replica-1:5432/smokeshop
+      DB_REPLICA_2_URL: postgresql://velox:velox_secure_password@postgres-replica-2:5432/smokeshop
+      DB_ANALYTICS_URL: postgresql://velox:velox_secure_password@postgres-analytics:5432/smokeshop_analytics
+      
+      # Configuration
+      DATABASE_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      MULTI_TENANT_MODE: hybrid
+      READ_REPLICA_ENABLED: "true"
+      FAILOVER_ENABLED: "true"
+      
+      # Cache & Tasks
+      REDIS_URL: redis://redis:6379/0
+      
+      # Security
+      SECRET_KEY: dev-secret-key-change-in-production
+      ENCRYPTION_KEY: dev-encryption-key-32charslong
+      
+      # Pool Settings
+      POOL_SIZE_PRIMARY: "20"
+      POOL_SIZE_REPLICA: "30"
+      POOL_SIZE_ANALYTICS: "10"
+      
+      # Monitoring
+      HEALTH_CHECK_INTERVAL: "30"
+      ENABLE_DB_QUERY_LOGGING: "false"
+      SLOW_QUERY_THRESHOLD_MS: "1000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      postgres-replica-1:
+        condition: service_healthy
+      postgres-replica-2:
+        condition: service_healthy
+      postgres-analytics:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - velox-network
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Celery Worker
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: velox-worker
+    environment:
+      DB_PRIMARY_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      DATABASE_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: dev-secret-key-change-in-production
+    depends_on:
+      - postgres-primary
+      - redis
+    networks:
+      - velox-network
+    command: celery -A app.services.task_manager worker --loglevel=info --concurrency=4
+
+  # Celery Beat (Scheduler)
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: velox-beat
+    environment:
+      DB_PRIMARY_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      DATABASE_URL: postgresql://velox:velox_secure_password@postgres-primary:5432/smokeshop
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: dev-secret-key-change-in-production
+    depends_on:
+      - postgres-primary
+      - redis
+    networks:
+      - velox-network
+    command: celery -A app.services.task_manager beat --loglevel=info
+
+  # PgAdmin (Database Management)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: velox-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@velox.store
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    networks:
+      - velox-network
+    depends_on:
+      - postgres-primary
+
+  # Prometheus (Metrics)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: velox-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - velox-network
+
+  # Grafana (Dashboards)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: velox-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+    networks:
+      - velox-network
+    depends_on:
+      - prometheus
+
+volumes:
+  primary_data:
+  replica1_data:
+  replica2_data:
+  analytics_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  velox-network:
+    driver: bridge

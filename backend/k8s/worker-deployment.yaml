@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velox-worker
+  namespace: velox
+  labels:
+    app: velox-worker
+    tier: worker
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: velox-worker
+  template:
+    metadata:
+      labels:
+        app: velox-worker
+        tier: worker
+    spec:
+      containers:
+      - name: worker
+        image: velox/velox-api:latest
+        command: ["celery", "-A", "app.services.task_manager", "worker", "--loglevel=info", "--concurrency=4"]
+        env:
+        - name: DB_PRIMARY_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: primary-url
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: url
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: secret-key
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velox-beat
+  namespace: velox
+  labels:
+    app: velox-beat
+    tier: scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: velox-beat
+  template:
+    metadata:
+      labels:
+        app: velox-beat
+        tier: scheduler
+    spec:
+      containers:
+      - name: beat
+        image: velox/velox-api:latest
+        command: ["celery", "-A", "app.services.task_manager", "beat", "--loglevel=info"]
+        env:
+        - name: DB_PRIMARY_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: primary-url
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: url
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: secret-key
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"

@@ -1,0 +1,255 @@
+version: '3.8'
+
+# Feature-Based Multi-Database Docker Compose
+# ============================================
+# Each feature has its own PostgreSQL database
+
+services:
+  # Auth Database
+  postgres-auth:
+    image: postgres:15-alpine
+    container_name: velox-auth-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: auth_db
+    volumes:
+      - auth_data:/var/lib/postgresql/data
+      - ./init-scripts/auth:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d auth_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Checkout Database
+  postgres-checkout:
+    image: postgres:15-alpine
+    container_name: velox-checkout-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: checkout_db
+    volumes:
+      - checkout_data:/var/lib/postgresql/data
+      - ./init-scripts/checkout:/docker-entrypoint-initdb.d
+    ports:
+      - "5433:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d checkout_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Integration Database
+  postgres-integration:
+    image: postgres:15-alpine
+    container_name: velox-integration-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: integration_db
+    volumes:
+      - integration_data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d integration_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Inventory Database
+  postgres-inventory:
+    image: postgres:15-alpine
+    container_name: velox-inventory-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: inventory_db
+    volumes:
+      - inventory_data:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d inventory_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Orders Database
+  postgres-orders:
+    image: postgres:15-alpine
+    container_name: velox-orders-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: orders_db
+    volumes:
+      - orders_data:/var/lib/postgresql/data
+    ports:
+      - "5436:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d orders_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Performance Database
+  postgres-performance:
+    image: postgres:15-alpine
+    container_name: velox-performance-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: performance_db
+    volumes:
+      - performance_data:/var/lib/postgresql/data
+    ports:
+      - "5437:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d performance_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Products Database
+  postgres-products:
+    image: postgres:15-alpine
+    container_name: velox-products-db
+    environment:
+      POSTGRES_USER: velox
+      POSTGRES_PASSWORD: velox_secure
+      POSTGRES_DB: products_db
+    volumes:
+      - products_data:/var/lib/postgresql/data
+    ports:
+      - "5438:5432"
+    networks:
+      - velox-feature-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U velox -d products_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for caching and coordination
+  redis:
+    image: redis:7-alpine
+    container_name: velox-feature-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - velox-feature-network
+    command: redis-server --appendonly yes
+
+  # API Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: velox-feature-api
+    environment:
+      # Feature Database URLs
+      AUTH_DATABASE_URL: postgresql://velox:velox_secure@postgres-auth:5432/auth_db
+      CHECKOUT_DATABASE_URL: postgresql://velox:velox_secure@postgres-checkout:5432/checkout_db
+      INTEGRATION_DATABASE_URL: postgresql://velox:velox_secure@postgres-integration:5432/integration_db
+      INVENTORY_DATABASE_URL: postgresql://velox:velox_secure@postgres-inventory:5432/inventory_db
+      ORDERS_DATABASE_URL: postgresql://velox:velox_secure@postgres-orders:5432/orders_db
+      PERFORMANCE_DATABASE_URL: postgresql://velox:velox_secure@postgres-performance:5432/performance_db
+      PRODUCTS_DATABASE_URL: postgresql://velox:velox_secure@postgres-products:5432/products_db
+      
+      # Cross-database config
+      ENABLE_FDW: "true"
+      ENABLE_DISTRIBUTED_TRANSACTIONS: "true"
+      
+      # Cache
+      REDIS_URL: redis://redis:6379/0
+      
+      # Security
+      SECRET_KEY: dev-secret-key-change-in-production
+      ENCRYPTION_KEY: dev-encryption-key
+      
+      # Pool settings
+      POOL_SIZE: "10"
+      MAX_OVERFLOW: "20"
+      
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres-auth:
+        condition: service_healthy
+      postgres-checkout:
+        condition: service_healthy
+      postgres-integration:
+        condition: service_healthy
+      postgres-inventory:
+        condition: service_healthy
+      postgres-orders:
+        condition: service_healthy
+      postgres-performance:
+        condition: service_healthy
+      postgres-products:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - velox-feature-network
+    command: >
+      sh -c "
+        echo 'Waiting for databases to be ready...' &&
+        sleep 10 &&
+        python -c 'from app.db.init_feature_databases import init_feature_databases; init_feature_databases()' &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+  # PgAdmin for database management
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: velox-feature-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@velox.store
+      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    ports:
+      - "5050:80"
+    networks:
+      - velox-feature-network
+    depends_on:
+      - postgres-auth
+      - postgres-checkout
+      - postgres-orders
+      - postgres-products
+
+volumes:
+  auth_data:
+  checkout_data:
+  integration_data:
+  inventory_data:
+  orders_data:
+  performance_data:
+  products_data:
+  redis_data:
+
+networks:
+  velox-feature-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

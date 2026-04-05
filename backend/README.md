@@ -122,6 +122,107 @@ STRIPE_WEBHOOK_SECRET=test-webhook-secret
 DATABASE_URL=postgresql://user:password@localhost/smokeshop
 ```
 
+---
+
+## 🗄️ Feature Database Setup (Optional)
+
+For advanced deployments, Velox supports a **feature-based multi-database architecture** where each feature has its own PostgreSQL database:
+
+```
+auth_db       - User management & authentication
+checkout_db   - Shopping cart & payments
+integration_db - Webhooks & third-party APIs
+inventory_db  - Stock & warehouse management
+orders_db     - Order processing & fulfillment
+performance_db - Analytics & metrics
+products_db   - Product catalog
+```
+
+### Quick Database Creation
+
+**Option 1: Automatic (Python Script)**
+```bash
+# Create all 7 databases and initialize schemas
+cd backend
+python scripts/create_db_standalone.py
+python scripts/init_schemas.py
+```
+
+**Option 2: Manual SQL**
+```bash
+# Connect to PostgreSQL as superuser
+psql -U postgres -d postgres -f scripts/sql/create_databases.sql
+psql -U postgres -d auth_db -f scripts/sql/init_auth_db.sql
+psql -U postgres -d checkout_db -f scripts/sql/init_checkout_db.sql
+# ... repeat for each database
+```
+
+**Option 3: Docker Compose**
+```bash
+# Starts 7 PostgreSQL instances on different ports
+docker-compose -f docker-compose.feature-databases.yml up -d
+```
+
+### Verify Database Health
+
+```bash
+# Check all databases are online
+python -m app.cli.feature_db status
+```
+
+Expected output:
+```
+📊 Feature Database Status
+==================================================
+Total: 7 | Healthy: 7
+
+Database Health:
+--------------------------------------------------
+  auth         ✅ Online
+  checkout     ✅ Online
+  integration  ✅ Online
+  inventory    ✅ Online
+  orders       ✅ Online
+  performance  ✅ Online
+  products     ✅ Online
+```
+
+### Add to .env
+
+```env
+# Feature Database URLs
+AUTH_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/auth_db
+CHECKOUT_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/checkout_db
+INTEGRATION_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/integration_db
+INVENTORY_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/inventory_db
+ORDERS_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/orders_db
+PERFORMANCE_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/performance_db
+PRODUCTS_DATABASE_URL=postgresql://velox_app:velox_secure_password@localhost:5432/products_db
+```
+
+### CLI Commands
+
+```bash
+# Check database status
+python -m app.cli.feature_db status
+
+# List databases and tables
+python -m app.cli.feature_db list
+
+# Query a database
+python -m app.cli.feature_db query auth --sql "SELECT * FROM users LIMIT 5"
+
+# Show statistics
+python -m app.cli.feature_db stats
+
+# See all examples
+python -m app.cli.feature_db examples
+```
+
+See [FEATURE_DATABASE_ARCHITECTURE.md](docs/FEATURE_DATABASE_ARCHITECTURE.md) for complete documentation.
+
+---
+
 ### Common Issues
 
 **Pydantic Schema Error**: If you see `ProductOutWithCategory` errors on `/openapi.json`, ensure `app/schemas/product.py` imports `CategoryOut`:

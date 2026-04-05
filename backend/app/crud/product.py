@@ -1,4 +1,5 @@
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 from app.models.product import Product
 from app.schemas.product import ProductSearch
 from typing import Optional, List
@@ -15,6 +16,11 @@ def get_product_by_sku(db: Session, sku: str) -> Optional[Product]:
 
 def get_product_by_slug(db: Session, slug: str) -> Optional[Product]:
     return db.query(Product).filter(Product.slug == slug).first()
+
+
+def get_product_for_update(db: Session, product_id: int) -> Optional[Product]:
+    """FORTIFIED: Get product with row-level lock for safe concurrent updates."""
+    return db.query(Product).filter(Product.id == product_id).with_for_update().first()
 
 
 def get_products(
@@ -89,9 +95,14 @@ def update_product(db: Session, product_id: int, **kwargs) -> Optional[Product]:
 
 
 def update_stock(db: Session, product_id: int, quantity_change: int) -> Optional[Product]:
-    product = get_product(db, product_id)
+    """FORTIFIED: Update stock with pessimistic locking to prevent race conditions."""
+    # FORTIFIED: Use SELECT FOR UPDATE to lock the row during update
+    product = db.query(Product).filter(Product.id == product_id).with_for_update().first()
     if product and product.track_inventory:
         product.stock_quantity += quantity_change
+        # Ensure stock doesn't go negative
+        if product.stock_quantity < 0:
+            product.stock_quantity = 0
         db.commit()
         db.refresh(product)
     return product
@@ -107,7 +118,9 @@ def delete_product(db: Session, product_id: int) -> bool:
 
 
 def check_inventory(db: Session, product_id: int, quantity: int) -> bool:
-    product = get_product(db, product_id)
+    """FORTIFIED: Check inventory with locking to prevent race conditions."""
+    # FORTIFIED: Use SELECT FOR UPDATE to prevent concurrent modifications
+    product = db.query(Product).filter(Product.id == product_id).with_for_update().first()
     if not product:
         return False
     if not product.track_inventory or product.allow_backorder:

@@ -68,6 +68,7 @@ class Product(Base):
         CheckConstraint('stock_quantity >= 0', name='check_stock_non_negative'),
         CheckConstraint('reserved_stock >= 0', name='check_reserved_stock_non_negative'),
         CheckConstraint('weight >= 0', name='check_weight_non_negative'),
+        # FORTIFIED: Standard indexes
         Index('idx_products_sku', 'sku'),
         Index('idx_products_category', 'category_id'),
         Index('idx_products_status', 'status'),
@@ -77,4 +78,8 @@ class Product(Base):
         Index('idx_products_stock', 'stock_quantity'),
         Index('idx_products_created_at', 'created_at'),
         Index('idx_products_active_featured', 'status', 'is_featured'),
+        # FORTIFIED: Soft delete index for efficient filtering of active products
+        Index('idx_products_deleted_at', 'deleted_at'),
+        # FORTIFIED: Partial index for active products only - reduces index size and improves query performance
+        Index('idx_products_active_only', 'id', postgresql_where=(deleted_at.is_(None))),
     )

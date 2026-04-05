@@ -63,4 +63,6 @@ class User(Base):
         Index('idx_users_email', 'email'),
         Index('idx_users_status', 'status'),
         Index('idx_users_created_at', 'created_at'),
+        # FORTIFIED: Soft delete index for efficient filtering of active users
+        Index('idx_users_deleted_at', 'deleted_at'),
     )
