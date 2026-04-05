@@ -12,9 +12,23 @@ from enum import Enum
 from typing import Optional, Dict, List, Any
 from contextlib import contextmanager
 
+import re
 from sqlalchemy import create_engine, text, MetaData, Table
 from sqlalchemy.exc import ProgrammingError, OperationalError
 from sqlalchemy.pool import NullPool
+
+
+def _validate_identifier(name: str) -> str:
+    """Validate and return a safe PostgreSQL identifier."""
+    if not re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', name):
+        raise ValueError(f"Invalid PostgreSQL identifier: {name}")
+    return name
+
+
+def _quote_ident(name: str) -> str:
+    """Quote a PostgreSQL identifier safely."""
+    # Double any double quotes in the name, then wrap in double quotes
+    return '"' + name.replace('"', '""') + '"'
 
 from app.core.config_enterprise import settings, DatabaseNode
 from app.db.enterprise_router import cluster_manager, DatabaseRole
@@ -121,12 +135,16 @@ class TenantProvisioningService:
         # Create database
         with engine.connect() as conn:
             # Check if database exists
-            result = conn.execute(text(f"SELECT 1 FROM pg_database WHERE datname = '{db_name}'"))
+            result = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :db_name"),
+                {"db_name": db_name}
+            )
             if result.fetchone():
                 raise ValueError(f"Database {db_name} already exists")
             
-            # Create database
-            conn.execute(text(f"CREATE DATABASE {db_name}"))
+            # Create database using proper identifier quoting (DDL doesn't support parameters)
+            safe_db_name = _quote_ident(db_name)
+            conn.execute(text(f"CREATE DATABASE {safe_db_name}"))
             logger.info(f"Created database {db_name} on node {node_name}")
         
         # Connect to new database and create schemas
@@ -157,12 +175,13 @@ class TenantProvisioningService:
         engine = cluster_manager.engines[node_name]
         
         with engine.connect() as conn:
-            # Create schema
-            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema_name}"))
+            # Create schema using proper identifier quoting (DDL doesn't support parameters)
+            safe_schema_name = _quote_ident(schema_name)
+            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {safe_schema_name}"))
             
             # Set ownership and permissions
-            conn.execute(text(f"GRANT USAGE ON SCHEMA {schema_name} TO app_user"))
-            conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema_name} GRANT ALL ON TABLES TO app_user"))
+            conn.execute(text(f"GRANT USAGE ON SCHEMA {safe_schema_name} TO app_user"))
+            conn.execute(text(f"ALTER DEFAULT PRIVILEGES IN SCHEMA {safe_schema_name} GRANT ALL ON TABLES TO app_user"))
             
             logger.info(f"Created schema {schema_name} for tenant {tenant_id}")
         
@@ -221,7 +240,8 @@ class TenantProvisioningService:
         engine = cluster_manager.engines[shard_name]
         
         with engine.connect() as conn:
-            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema_name}"))
+            safe_schema_name = _quote_ident(schema_name)
+            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {safe_schema_name}"))
             self._clone_schema_structure(conn, "core", schema_name)
             self._clone_schema_structure(conn, "inventory", schema_name)
             conn.commit()
@@ -282,10 +302,13 @@ class TenantProvisioningService:
         tables = [row[0] for row in result.fetchall()]
         
         for table in tables:
-            # Clone table structure
+            # Clone table structure with proper identifier quoting
+            safe_target = _quote_ident(target_schema)
+            safe_source = _quote_ident(source_schema)
+            safe_table = _quote_ident(table)
             conn.execute(text(f"""
-                CREATE TABLE IF NOT EXISTS {target_schema}.{table} 
-                (LIKE {source_schema}.{table} INCLUDING ALL)
+                CREATE TABLE IF NOT EXISTS {safe_target}.{safe_table} 
+                (LIKE {safe_source}.{safe_table} INCLUDING ALL)
             """))
     
     def _apply_migrations(self, engine: Any):
@@ -334,7 +357,8 @@ class TenantProvisioningService:
                 db_name = settings.TENANT_DB_NAMING_PATTERN.format(tenant_id=tenant_id.replace("-", "_"))
                 engine = self._get_admin_engine("primary")
                 with engine.connect() as conn:
-                    conn.execute(text(f"DROP DATABASE IF EXISTS {db_name}"))
+                    safe_db_name = _quote_ident(db_name)
+                    conn.execute(text(f"DROP DATABASE IF EXISTS {safe_db_name}"))
         except Exception as e:
             logger.error(f"Cleanup failed: {e}")
     

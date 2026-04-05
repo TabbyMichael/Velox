@@ -6,6 +6,7 @@ Supports cross-database transactions and FDW queries.
 """
 
 import logging
+import re
 import threading
 from contextlib import contextmanager
 from typing import Dict, Optional, List, Any, Callable
@@ -19,6 +20,18 @@ from sqlalchemy.exc import OperationalError, IntegrityError
 from app.core.config_feature_db import feature_db_config, get_feature_db_config
 
 logger = logging.getLogger(__name__)
+
+
+def _quote_ident(name: str) -> str:
+    """Quote a PostgreSQL identifier safely."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _quote_literal(value: str) -> str:
+    """Quote a PostgreSQL string literal safely."""
+    if value is None:
+        return "NULL"
+    return "'" + value.replace("'", "''") + "'"
 
 
 class FeatureDB(str, Enum):
@@ -192,40 +205,61 @@ class FeatureDatabaseRouter:
                     continue
                 
                 try:
-                    # Parse URL to get connection details
-                    # postgresql://user:pass@host:port/dbname
-                    parts = source_url.replace("postgresql://", "").split("/")
-                    conn_info = parts[0]
-                    dbname = parts[1] if len(parts) > 1 else source_feature
+                    # Parse URL safely using urllib
+                    from urllib.parse import urlparse
+                    parsed = urlparse(source_url)
+                    
+                    dbname = parsed.path.lstrip('/') if parsed.path else source_feature
+                    host = parsed.hostname or 'localhost'
+                    port = parsed.port or 5432
                     
                     # Create FDW extension if not exists
                     conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgres_fdw"))
                     
-                    # Create server
-                    conn.execute(text(f"""
-                        DO $$
-                        BEGIN
-                            IF NOT EXISTS (SELECT 1 FROM pg_foreign_server WHERE srvname = '{source_feature}_server') THEN
-                                CREATE SERVER {source_feature}_server
-                                FOREIGN DATA WRAPPER postgres_fdw
-                                OPTIONS (host '{conn_info.split('@')[1].split(':')[0]}', 
-                                         dbname '{dbname}');
-                            END IF;
-                        END $$;
-                    """))
+                    server_name = f"{source_feature}_server"
                     
-                    # Create user mapping
-                    conn.execute(text(f"""
-                        DO $$
-                        BEGIN
-                            IF NOT EXISTS (SELECT 1 FROM pg_user_mappings WHERE srvname = '{source_feature}_server') THEN
-                                CREATE USER MAPPING FOR CURRENT_USER
-                                SERVER {source_feature}_server
-                                OPTIONS (user '{feature_db_config.FDW_USER}', 
-                                         password '{feature_db_config.FDW_PASSWORD}');
-                            END IF;
-                        END $$;
-                    """))
+                    # Create server using EXECUTE format() for safe dynamic SQL
+                    # Note: Parameters don't work inside DO $$ blocks, so we use format() with quoting
+                    conn.execute(
+                        text(f"""
+                            DO $$
+                            BEGIN
+                                IF NOT EXISTS (
+                                    SELECT 1 FROM pg_foreign_server WHERE srvname = {_quote_literal(server_name)}
+                                ) THEN
+                                    EXECUTE format(
+                                        'CREATE SERVER %I FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host %L, port %L, dbname %L)',
+                                        {_quote_literal(server_name)},
+                                        {_quote_literal(host)},
+                                        {_quote_literal(str(port))},
+                                        {_quote_literal(dbname)}
+                                    );
+                                END IF;
+                            END $$;
+                        """)
+                    )
+                    
+                    # Create user mapping using EXECUTE format()
+                    fdw_user = feature_db_config.FDW_USER
+                    fdw_password = feature_db_config.FDW_PASSWORD
+                    
+                    conn.execute(
+                        text(f"""
+                            DO $$
+                            BEGIN
+                                IF NOT EXISTS (
+                                    SELECT 1 FROM pg_user_mappings WHERE srvname = {_quote_literal(server_name)}
+                                ) THEN
+                                    EXECUTE format(
+                                        'CREATE USER MAPPING FOR CURRENT_USER SERVER %I OPTIONS (user %L, password %L)',
+                                        {_quote_literal(server_name)},
+                                        {_quote_literal(fdw_user or '')},
+                                        {_quote_literal(fdw_password or '')}
+                                    );
+                                END IF;
+                            END $$;
+                        """)
+                    )
                     
                     logger.info(f"Setup FDW from {target_feature.value} to {source_feature}")
                     
@@ -245,17 +279,26 @@ class FeatureDatabaseRouter:
         
         Args:
             target_feature: Database to execute from
-            query: SQL query
+            query: SQL query - must use fully qualified table names
             source_feature: Database to query (via FDW)
         
         Returns:
             Query results
+        
+        WARNING: This method performs string replacement for FDW routing.
+        Ensure query does not contain user-input values directly.
         """
+        # Validate source_feature to prevent injection in the replacement
+        if not re.match(r'^[a-z_][a-z0-9_]*$', source_feature.value):
+            raise ValueError(f"Invalid source feature name: {source_feature.value}")
+        
         with self.feature_session(target_feature) as session:
-            # Query foreign table
+            # Query foreign table - replace schema references with server references
+            # Example: "products.products" -> "products_server.products"
+            safe_server_name = _quote_ident(f"{source_feature.value}_server")
             fdw_query = query.replace(
                 f"{source_feature.value}.",
-                f"{source_feature.value}_server."
+                f"{safe_server_name}."
             )
             
             result = session.execute(text(fdw_query))
@@ -296,9 +339,14 @@ class FeatureDatabaseRouter:
         """
         Sync sequence after bulk inserts (useful for cross-db references).
         """
+        # Validate and quote identifiers to prevent SQL injection
+        safe_table = _quote_ident(table)
+        safe_column = _quote_ident(column)
+        safe_seq_name = _quote_ident(f"{table}_{column}_seq")
+        
         with self.feature_session(feature) as session:
             session.execute(text(f"""
-                SELECT setval('{table}_{column}_seq', (SELECT MAX({column}) FROM {table}))
+                SELECT setval({safe_seq_name}, (SELECT MAX({safe_column}) FROM {safe_table}))
             """))
 
 

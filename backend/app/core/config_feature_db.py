@@ -51,25 +51,25 @@ class FeatureDatabaseConfig(BaseSettings):
     # ==========================================
     
     # Auth Database - User management, sessions, RBAC
-    AUTH_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/auth_db"
+    AUTH_DATABASE_URL: Optional[str] = None
     
     # Checkout Database - Carts, payments, checkout flow
-    CHECKOUT_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/checkout_db"
+    CHECKOUT_DATABASE_URL: Optional[str] = None
     
     # Integration Database - Webhooks, third-party sync
-    INTEGRATION_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/integration_db"
+    INTEGRATION_DATABASE_URL: Optional[str] = None
     
     # Inventory Database - Stock, warehouses, movements
-    INVENTORY_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/inventory_db"
+    INVENTORY_DATABASE_URL: Optional[str] = None
     
     # Orders Database - Orders, order items, fulfillment
-    ORDERS_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/orders_db"
+    ORDERS_DATABASE_URL: Optional[str] = None
     
     # Performance Database - Metrics, analytics, events
-    PERFORMANCE_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/performance_db"
+    PERFORMANCE_DATABASE_URL: Optional[str] = None
     
     # Products Database - Product catalog, categories
-    PRODUCTS_DATABASE_URL: str = "postgresql://user:pass@localhost:5432/products_db"
+    PRODUCTS_DATABASE_URL: Optional[str] = None
     
     # ==========================================
     # CROSS-DATABASE CONFIGURATION
@@ -77,8 +77,8 @@ class FeatureDatabaseConfig(BaseSettings):
     
     # Foreign Data Wrapper (FDW) for cross-db queries
     ENABLE_FDW: bool = True
-    FDW_USER: str = "fdw_reader"
-    FDW_PASSWORD: str = "fdw_secure_pass"
+    FDW_USER: Optional[str] = None
+    FDW_PASSWORD: Optional[str] = None
     
     # Cross-database transaction coordination
     ENABLE_DISTRIBUTED_TRANSACTIONS: bool = True
@@ -110,7 +110,7 @@ class FeatureDatabaseConfig(BaseSettings):
     
     def get_feature_databases(self) -> Dict[str, str]:
         """Get mapping of feature names to database URLs."""
-        return {
+        databases = {
             "auth": self.AUTH_DATABASE_URL,
             "checkout": self.CHECKOUT_DATABASE_URL,
             "integration": self.INTEGRATION_DATABASE_URL,
@@ -119,6 +119,8 @@ class FeatureDatabaseConfig(BaseSettings):
             "performance": self.PERFORMANCE_DATABASE_URL,
             "products": self.PRODUCTS_DATABASE_URL,
         }
+        # Filter out None values (databases not configured)
+        return {k: v for k, v in databases.items() if v is not None}
     
     def get_database_for_feature(self, feature: str) -> str:
         """Get database URL for a specific feature."""

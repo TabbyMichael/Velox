@@ -93,6 +93,7 @@ class DatabaseClusterManager:
         self.session_makers: Dict[str, sessionmaker] = {}
         self.health_status: Dict[str, NodeHealth] = {}
         self._round_robin_counter = 0
+        self._round_robin_lock = threading.Lock()  # Thread-safe counter lock
         self._health_check_thread: Optional[threading.Thread] = None
         self._shutdown = False
         self._circuit_breakers: Dict[str, Dict] = {}
@@ -276,9 +277,10 @@ class DatabaseClusterManager:
         
         # Apply routing strategy
         if strategy == RoutingStrategy.ROUND_ROBIN:
-            idx = self._round_robin_counter % len(eligible_nodes)
-            self._round_robin_counter += 1
-            return eligible_nodes[idx]
+            with self._round_robin_lock:
+                idx = self._round_robin_counter % len(eligible_nodes)
+                self._round_robin_counter += 1
+                return eligible_nodes[idx]
         
         elif strategy == RoutingStrategy.WEIGHTED:
             weights = [self.nodes[n].weight for n in eligible_nodes]
@@ -372,7 +374,7 @@ class DatabaseClusterManager:
                     # Set tenant context if provided
                     session = self.get_session(node_name)
                     if tenant_id:
-                        session.execute(text(f"SELECT core.set_tenant_context('{tenant_id}')"))
+                        session.execute(text("SELECT core.set_tenant_context(:tenant_id)"), {"tenant_id": tenant_id})
                     
                     yield session
                     

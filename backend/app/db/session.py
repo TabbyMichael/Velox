@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -86,28 +87,18 @@ def check_database_health() -> dict:
         }
 
 
-def get_db():
-    """FORTIFIED: Database session dependency with proper error handling."""
-    session = SessionLocal()
-    retry_count = 0
-    max_retries = 3
-    
-    while retry_count < max_retries:
-        try:
-            yield session
-            break
-        except (OperationalError, DisconnectionError) as e:
-            retry_count += 1
-            logger.warning(f"Database connection error (attempt {retry_count}/{max_retries}): {e}")
-            session.close()
-            session = SessionLocal()
-            if retry_count >= max_retries:
-                raise
-        except Exception as e:
-            session.rollback()
-            raise
-        finally:
-            session.close()
-
-
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+@contextmanager
+def get_db():
+    """FORTIFIED: Database session dependency with proper error handling and resource cleanup."""
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
