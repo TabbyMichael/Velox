@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     # Primary database (write operations)
     DATABASE_URL: str  # Legacy support - maps to primary
     
+    # Feature Database URLs (multi-database architecture)
+    AUTH_DATABASE_URL: Optional[str] = None
+    CHECKOUT_DATABASE_URL: Optional[str] = None
+    INTEGRATION_DATABASE_URL: Optional[str] = None
+    INVENTORY_DATABASE_URL: Optional[str] = None
+    ORDERS_DATABASE_URL: Optional[str] = None
+    PERFORMANCE_DATABASE_URL: Optional[str] = None
+    PRODUCTS_DATABASE_URL: Optional[str] = None
+    
     # Multi-database cluster configuration (JSON or env vars)
     # Format: {"primary": "postgres://...", "replica_1": "postgres://...", "shard_1": "postgres://..."}
     DATABASE_CLUSTER_CONFIG: Optional[str] = None

@@ -36,11 +36,11 @@ class HealthResponse(BaseModel):
 
 class TenantProvisionRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
-    slug: str = Field(..., regex=r"^[a-z0-9-]+$", min_length=3, max_length=50)
-    tier: str = Field(default="basic", regex=r"^(basic|pro|enterprise)$")
+    slug: str = Field(..., pattern=r"^[a-z0-9-]+$", min_length=3, max_length=50)
+    tier: str = Field(default="basic", pattern=r"^(basic|pro|enterprise)$")
     region: str = Field(default="us-east-1")
     custom_domain: Optional[str] = None
-    admin_email: str = Field(..., regex=r"^[^@]+@[^@]+\.[^@]+$")
+    admin_email: str = Field(..., pattern=r"^[^@]+@[^@]+\.[^@]+$")
 
 
 class TenantProvisionResponse(BaseModel):
@@ -56,9 +56,9 @@ class TenantProvisionResponse(BaseModel):
 
 class StoreOnboardRequest(BaseModel):
     business_name: str = Field(..., min_length=1, max_length=200)
-    subdomain: str = Field(..., regex=r"^[a-z0-9-]+$", min_length=3, max_length=50)
-    admin_email: str = Field(..., regex=r"^[^@]+@[^@]+\.[^@]+$")
-    tier: str = Field(default="basic", regex=r"^(basic|pro|enterprise)$")
+    subdomain: str = Field(..., pattern=r"^[a-z0-9-]+$", min_length=3, max_length=50)
+    admin_email: str = Field(..., pattern=r"^[^@]+@[^@]+\.[^@]+$")
+    tier: str = Field(default="basic", pattern=r"^(basic|pro|enterprise)$")
 
 
 class StoreOnboardResponse(BaseModel):
@@ -72,7 +72,7 @@ class StoreOnboardResponse(BaseModel):
 
 class RoutingDiagnosticsRequest(BaseModel):
     tenant_id: Optional[str] = None
-    operation: str = Field(default="read", regex=r"^(read|write|analytics)$")
+    operation: str = Field(default="read", pattern=r"^(read|write|analytics)$")
     strategy: str = Field(default="round_robin")
 
 
@@ -85,7 +85,7 @@ class RoutingDiagnosticsResponse(BaseModel):
 
 class FailoverTriggerRequest(BaseModel):
     node_name: str
-    action: str = Field(..., regex=r"^(enable|disable|drain)$")
+    action: str = Field(..., pattern=r"^(enable|disable|drain)$")
 
 
 # ============= API Endpoints =============

@@ -70,7 +70,7 @@ class PoolMetricsResponse(BaseModel):
 
 
 class ComplianceReportRequest(BaseModel):
-    report_type: str = Field(default="gdpr", regex=r"^(gdpr|sox|pci)$")
+    report_type: str = Field(default="gdpr", pattern=r"^(gdpr|sox|pci)$")
     tenant_id: Optional[str] = None
     days: int = Field(default=30, ge=1, le=365)
 
