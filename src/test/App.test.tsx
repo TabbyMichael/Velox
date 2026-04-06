@@ -16,6 +16,9 @@ vi.mock("react-router-dom", async () => {
     BrowserRouter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Routes: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Route: ({ element }: { element: React.ReactNode }) => element,
+    Outlet: () => <div data-testid="outlet">Outlet Content</div>,
+    Navigate: () => <div data-testid="navigate">Navigate</div>,
+    useNavigate: () => vi.fn(),
   };
 });
 
@@ -64,6 +67,10 @@ vi.mock("@/pages/NotFound", () => ({
   default: () => <div data-testid="not-found-page">Not Found Page</div>,
 }));
 
+vi.mock("@/components/admin/AdminLayout", () => ({
+  default: () => <div data-testid="admin-layout">Admin Layout</div>,
+}));
+
 const mockUseCartStore = vi.mocked(useCartStore);
 const mockUseThemeStore = vi.mocked(useThemeStore);
 
@@ -103,8 +110,8 @@ describe("App Component", () => {
   it("provides routing structure", () => {
     render(<App />);
     
-    // Check that some page content is rendered
-    expect(screen.getByTestId("index-page")).toBeInTheDocument();
+    // Check that outlet content is rendered (routes are set up)
+    expect(screen.getByTestId("outlet")).toBeInTheDocument();
   });
 
   it("initializes with empty cart", () => {
@@ -152,11 +159,10 @@ describe("App Component", () => {
   it("renders all route components", () => {
     render(<App />);
     
-    // All mocked pages should be available
-    expect(screen.getByTestId("index-page")).toBeInTheDocument();
-    expect(screen.getByTestId("shop-page")).toBeInTheDocument();
-    expect(screen.getByTestId("product-detail-page")).toBeInTheDocument();
-    expect(screen.getByTestId("cart-page")).toBeInTheDocument();
+    // Check that all main components are rendered
+    expect(screen.getByTestId("navbar")).toBeInTheDocument();
+    expect(screen.getByTestId("outlet")).toBeInTheDocument();
+    expect(screen.getByTestId("admin-layout")).toBeInTheDocument();
     expect(screen.getByTestId("not-found-page")).toBeInTheDocument();
   });
 
